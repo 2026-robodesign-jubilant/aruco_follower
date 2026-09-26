@@ -1,0 +1,38 @@
+  services:
+    base:                              # ★ビルド専用。up では起動しない
+      build:
+        context: .
+        dockerfile: docker/Dockerfile_base
+        args:
+          ROS_DISTRO: jazzy
+      image: crane_x7_base:jazzy       # ←この名前を Dockerfile_main が FROM で指す
+      profiles: [build]
+
+    main:
+      container_name: main_env
+      network_mode: host
+      build:
+        context: .
+        dockerfile: docker/Dockerfile_main
+      tty: true
+      stdin_open: true
+      privileged: true
+      environment:
+        - DISPLAY=${DISPLAY}
+        - QT_X11_NO_MITSHM=1
+        - ROS_DOMAIN_ID=150
+        - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      volumes:
+        - ./ros2_ws_main/src:/workspace/src
+        - ./ros2_ws_main/main.repos:/workspace/main.repos:ro
+        - main_ros_build:/workspace/build
+        - main_ros_install:/workspace/install
+        - main_ros_log:/workspace/log
+        - /tmp/.X11-unix:/tmp/.X11-unix:rw
+        - /dev:/dev
+      command: bash
+
+  volumes:
+    main_ros_build:
+    main_ros_install:
+    main_ros_log:

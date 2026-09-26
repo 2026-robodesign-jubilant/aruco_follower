@@ -1,0 +1,12 @@
+FROM crane_x7_base:jazzy
+
+  RUN apt-get update && apt-get install -y \
+      # --- RealSense ---
+      ros-${ROS_DISTRO}-librealsense2* \
+      ros-${ROS_DISTRO}-realsense2-camera \
+      ros-${ROS_DISTRO}-realsense2-description \
+      # --- CRANE-X7 (ros2_control + MoveIt) ---
+      ros-${ROS_DISTRO}-ros2-control \
+      ros-${ROS_DISTRO}-ros2-controllers \
+      ros-${ROS_DISTRO}-moveit \
+      && rm -rf /var/lib/apt/lists/*
