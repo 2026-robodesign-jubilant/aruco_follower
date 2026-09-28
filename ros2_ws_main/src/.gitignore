@@ -1,0 +1,5 @@
+crane_x7_ros/
+crane_x7_description/
+
+__pycache__/
+*.pyc

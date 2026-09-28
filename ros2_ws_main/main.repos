@@ -1,0 +1,9 @@
+repositories:
+  crane_x7_ros:
+    type: git
+    url: https://github.com/rt-net/crane_x7_ros.git
+    version: 3761ab179dbcbd7432b28968340e2225978006de
+  crane_x7_description:
+    type: git
+    url: https://github.com/rt-net/crane_x7_description.git
+    version: 61865950f741f0d5a35e28eb0a7d2501cac86e7b

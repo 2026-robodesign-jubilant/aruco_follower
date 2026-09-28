@@ -24,7 +24,6 @@
         - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
       volumes:
         - ./ros2_ws_main/src:/workspace/src
-        - ./ros2_ws_main/main.repos:/workspace/main.repos:ro
         - main_ros_build:/workspace/build
         - main_ros_install:/workspace/install
         - main_ros_log:/workspace/log
