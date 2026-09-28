@@ -9,4 +9,7 @@ FROM crane_x7_base:jazzy
       ros-${ROS_DISTRO}-ros2-control \
       ros-${ROS_DISTRO}-ros2-controllers \
       ros-${ROS_DISTRO}-moveit \
+      # --- Aruco-OpenCV ---
+      ros-${ROS_DISTRO}-aruco-opencv \
+      
       && rm -rf /var/lib/apt/lists/*

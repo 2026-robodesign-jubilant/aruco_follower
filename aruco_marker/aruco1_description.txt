@@ -1,0 +1,11 @@
+ArUco dictionary: 4X4_50
+                                                                                                        │Inner marker bits: 4
+                                                                                                        │Marker border bits: 1
+                                                                                                        │Pixels per bit: 1
+                                                                                                        │Margin pixels: 1
+                                                                                                        │Marker side size: 0.0750 m - 6 pixels
+                                                                                                        │Output image side size: 0.100 m - 8 pixels
+                                                                                                        │Output DPI: 2.032
+                                                                                                        │Inverted: FALSE
+                                                                                                        │Generating marker with ID 0...
+                                                                                                        │Converting images to pdf and writing to output file markers.pdf...
