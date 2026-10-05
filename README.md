@@ -54,3 +54,13 @@ docker compose build base && docker compose build main
 vcs pull ros2_ws_main/src
 vcs export --exact ros2_ws_main/src > ros2_ws_main/main.repos   # 動作確認後に固定
 ```
+
+## マーカ生成
+(main_envで実行)
+```
+ros2 run aruco_opencv create_marker 0 -p 150 -m 150 -s 0.10 -o markers.pdf
+```
+ローカルにコピー(ローカルで実行)
+```
+docker cp main_env:/workspace/markers.pdf ./aruco_marker/marker<n>/marker<n>.pdf
+```
