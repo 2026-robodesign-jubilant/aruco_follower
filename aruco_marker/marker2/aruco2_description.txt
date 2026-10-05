@@ -9,3 +9,6 @@ Output DPI: 304.800
 Inverted: FALSE
 Generating marker with ID 0...
 Converting images to pdf and writing to output file markers.pdf...
+
+memo:印刷ノムさんで印刷した場合、150mm*150mmで印刷された
+

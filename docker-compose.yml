@@ -22,8 +22,10 @@
         - QT_X11_NO_MITSHM=1
         - ROS_DOMAIN_ID=150
         - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+        - CYCLONEDDS_URI=file:///etc/cyclonedds/cyclonedds.xml
       volumes:
         - ./ros2_ws_main/src:/workspace/src
+        - ./docker/cyclonedds.xml:/etc/cyclonedds/cyclonedds.xml:ro
         - main_ros_build:/workspace/build
         - main_ros_install:/workspace/install
         - main_ros_log:/workspace/log

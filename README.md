@@ -10,6 +10,16 @@ vcs import ros2_ws_main/src < ros2_ws_main/main.repos
 docker compose build base && docker compose build main
 ```
 
+ホスト側のカーネル設定（CycloneDDS で画像トピックを取りこぼさないため。未設定だと `/camera/camera/color/image_raw` が購読側に届かない）
+
+```bash
+sudo cp docker/99-cyclonedds.conf /etc/sysctl.d/
+sudo sysctl --system
+sysctl net.core.rmem_max    # 2147483647 になっていれば OK
+```
+
+コンテナ側の CycloneDDS 設定は `docker/cyclonedds.xml` を `CYCLONEDDS_URI` 経由で読み込む（docker-compose.yml で設定済み）。
+
 ## 起動
 
 ```bash
@@ -63,4 +73,23 @@ ros2 run aruco_opencv create_marker 0 -p 150 -m 150 -s 0.10 -o markers.pdf
 ローカルにコピー(ローカルで実行)
 ```
 docker cp main_env:/workspace/markers.pdf ./aruco_marker/marker<n>/marker<n>.pdf
+```
+
+## テスト
+realsenseの起動
+```
+ros2 launch realsense2_camera rs_launch.py
+```
+画像が流れているか確認（Hz が出なければ上記のホスト側カーネル設定を確認）
+```
+ros2 topic hz /camera/camera/color/image_raw
+```
+ros2_aruco_opencvの起動
+`marker_size` は印刷したマーカの黒い正方形の一辺 [m]。`create_marker -s` は余白込みの一辺なので、黒い部分はその 75%（例: 余白込み 150mm 印刷 → 0.1125）。実物を定規で測った値を使うこと。
+```
+ros2 run aruco_opencv aruco_tracker_autostart --ros-args -p cam_base_topic:=/camera/camera/color/image_raw -p marker_size:=0.1125
+```
+確認
+```
+ros2 topic echo /aruco_detections
 ```
