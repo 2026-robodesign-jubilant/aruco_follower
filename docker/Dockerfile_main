@@ -19,3 +19,12 @@ FROM crane_x7_base:jazzy
       # --- Aruco-OpenCV ---
       ros-${ROS_DISTRO}-aruco-opencv \
       && rm -rf /var/lib/apt/lists/*
+
+# --- CycloneDDS 用カーネル設定 ---
+# エントリポイントで sysctl を適用する。ホスト側の手動設定は不要。
+COPY docker/99-cyclonedds.conf /etc/sysctl.d/99-cyclonedds.conf
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["bash"]

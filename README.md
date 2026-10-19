@@ -10,15 +10,25 @@ vcs import ros2_ws_main/src < ros2_ws_main/main.repos
 docker compose build base && docker compose build main
 ```
 
-ホスト側のカーネル設定（CycloneDDS で画像トピックを取りこぼさないため。未設定だと `/camera/camera/color/image_raw` が購読側に届かない）
+### CycloneDDS のカーネル設定について
+
+CycloneDDS が要求する大きなソケットバッファ（下限 10MB）を確保するためのカーネル設定は、
+**コンテナ起動時に `docker/entrypoint.sh` が自動で適用する**ので手動設定は不要。
+
+未適用だと画像トピックが購読側に届かないだけでなく、ノード生成自体が
+`rmw_create_node: failed to create domain` で失敗する。
+
+- 設定値: `docker/99-cyclonedds.conf`（イメージ内の `/etc/sysctl.d/` に配置される）
+- CycloneDDS 本体の設定: `docker/cyclonedds.xml` を `CYCLONEDDS_URI` 経由で読み込む
+
+`privileged: true` + `network_mode: host` のため、コンテナからホストのカーネル設定を
+書き換えている。適用に失敗した場合は起動時に警告が出るので `docker logs main_env` を確認。
+
+確認:
 
 ```bash
-sudo cp docker/99-cyclonedds.conf /etc/sysctl.d/
-sudo sysctl --system
 sysctl net.core.rmem_max    # 2147483647 になっていれば OK
 ```
-
-コンテナ側の CycloneDDS 設定は `docker/cyclonedds.xml` を `CYCLONEDDS_URI` 経由で読み込む（docker-compose.yml で設定済み）。
 
 ## 起動
 
