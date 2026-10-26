@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""ArUcoマーカのTFを読み取って位置姿勢をログ出力するノード."""
+"""ArUcoマーカのTFを取得する共通処理と、単体確認用のノード."""
+
+from collections import namedtuple
 
 import rclpy
 from rclpy.node import Node
@@ -20,63 +22,90 @@ from scipy.spatial.transform import Rotation
 from tf2_ros import TransformException, TransformListener
 from tf2_ros.buffer import Buffer
 
+# 位置[m]、RPY[deg]、クォータニオン(x, y, z, w)、TFが観測されてからの経過時間[s]
+MarkerPose = namedtuple('MarkerPose', ['x', 'y', 'z', 'rpy', 'quat', 'age'])
+
+
+class MarkerTracker:
+    """base_frame基準のマーカ位置姿勢を取得し、古すぎる値を弾く."""
+
+    def __init__(self, node, base_frame, marker_frame, max_age_sec=0.0):
+        """max_age_secが0以下のときは鮮度チェックを行わない."""
+        self._node = node
+        self._logger = node.get_logger()
+        self.base_frame = base_frame
+        self.marker_frame = marker_frame
+        self.max_age_sec = max_age_sec
+
+        self.tf_buffer = Buffer()
+        # spin_thread=Trueにすると専用スレッドでTFを受信し続ける。
+        # MoveItの実行でこちらのコールバックが数秒ブロックされても
+        # TFが取りこぼされない（追従ノードではこれが必須）。
+        self.tf_listener = TransformListener(
+            self.tf_buffer, node, spin_thread=True)
+
+    def lookup(self):
+        """最新のマーカ位置姿勢を返す。取得できない / 古すぎる場合はNone."""
+        try:
+            # 「marker_frameの原点をbase_frame座標系で表した位置姿勢」を得る。
+            # 第3引数のTime()は時刻ゼロ = 利用可能な最新の変換、という意味。
+            tf = self.tf_buffer.lookup_transform(
+                self.base_frame, self.marker_frame, rclpy.time.Time())
+        except TransformException as ex:
+            self._logger.warn(
+                f'TF取得失敗: {ex}', throttle_duration_sec=2.0)
+            return None
+
+        age = self._age_of(tf)
+        if 0.0 < self.max_age_sec < age:
+            self._logger.warn(
+                f'TFが古い ({age:.2f}s > {self.max_age_sec:.2f}s): '
+                'マーカを見失っている可能性', throttle_duration_sec=2.0)
+            return None
+
+        t = tf.transform.translation
+        q = tf.transform.rotation
+        quat = (q.x, q.y, q.z, q.w)
+        rpy = Rotation.from_quat(quat).as_euler('xyz', degrees=True)
+        return MarkerPose(t.x, t.y, t.z, tuple(rpy), quat, age)
+
+    def _age_of(self, tf):
+        """TFが観測されてからの経過時間[s]を返す."""
+        stamp = rclpy.time.Time.from_msg(tf.header.stamp)
+        if stamp.nanoseconds == 0:
+            # static_transform_publisherのTFはstampが0なので経過時間は測れない
+            return 0.0
+        return (self._node.get_clock().now() - stamp).nanoseconds * 1e-9
+
 
 class MarkerTf(Node):
-    """base_link基準のマーカ位置姿勢を定期的に取得して表示する."""
+    """マーカ位置姿勢を定期的にログ出力するだけの確認用ノード."""
 
     def __init__(self):
         super().__init__('marker_tf')
 
-        # フレーム名は起動時に差し替えられるようパラメータにしておく
         self.declare_parameter('base_frame', 'base_link')
         self.declare_parameter('marker_frame', 'marker_0')
-        self.base_frame = self.get_parameter('base_frame').value
-        self.marker_frame = self.get_parameter('marker_frame').value
+        # 確認用なので既定では鮮度チェックを切り、ageをそのまま表示する
+        self.declare_parameter('max_age', 0.0)
 
-        # TFを蓄えるバッファと、それを埋めるリスナー
-        # listenerは変数に保持しないとGCされて購読が止まる
-        self.tf_buffer = Buffer()
-        self.tf_listener = TransformListener(self.tf_buffer, self)
+        base_frame = self.get_parameter('base_frame').value
+        marker_frame = self.get_parameter('marker_frame').value
+        max_age = self.get_parameter('max_age').value
 
-        self.get_logger().info(
-            f'start: {self.base_frame} -> {self.marker_frame}')
+        self.tracker = MarkerTracker(self, base_frame, marker_frame, max_age)
+        self.get_logger().info(f'start: {base_frame} -> {marker_frame}')
 
-        # 0.5秒ごとにon_timerを呼ぶ
         self.timer = self.create_timer(0.5, self.on_timer)
 
     def on_timer(self):
-        try:
-            # 「marker_frameの原点をbase_frame座標系で表した位置姿勢」を取得する
-            # 第3引数のTime()は時刻ゼロ = 利用可能な最新の変換、という意味
-            tf = self.tf_buffer.lookup_transform(
-                self.base_frame, self.marker_frame, rclpy.time.Time())
-        except TransformException as ex:
-            # マーカが画角から外れると毎回ここに来るのでthrottleで間引く
-            self.get_logger().warn(
-                f'lookup failed: {ex}', throttle_duration_sec=2.0)
+        pose = self.tracker.lookup()
+        if pose is None:
             return
-
-        t = tf.transform.translation
-        q = tf.transform.rotation
-
-        # クォータニオンをRPY[deg]に変換（姿勢が妥当か目視するため）
-        rpy = Rotation.from_quat([q.x, q.y, q.z, q.w]).as_euler(
-            'xyz', degrees=True)
-
-        # TFが観測された時刻から現在までの遅延[s]
-        # マーカを隠すとこの値が増え続ける = 古い値が残り続けることが分かる
-        # static_transform_publisher のTFはstampが0なので遅延は計算しない
-        stamp = rclpy.time.Time.from_msg(tf.header.stamp)
-        if stamp.nanoseconds == 0:
-            delay_str = 'static'
-        else:
-            delay = (self.get_clock().now() - stamp).nanoseconds * 1e-9
-            delay_str = f'{delay:.2f}s'
-
         self.get_logger().info(
-            f'xyz=[{t.x:+.3f}, {t.y:+.3f}, {t.z:+.3f}] '
-            f'rpy=[{rpy[0]:+7.1f}, {rpy[1]:+7.1f}, {rpy[2]:+7.1f}] '
-            f'delay={delay_str}')
+            f'xyz=[{pose.x:+.3f}, {pose.y:+.3f}, {pose.z:+.3f}] '
+            f'rpy=[{pose.rpy[0]:+7.1f}, {pose.rpy[1]:+7.1f}, '
+            f'{pose.rpy[2]:+7.1f}] age={pose.age:.2f}s')
 
 
 def main(args=None):

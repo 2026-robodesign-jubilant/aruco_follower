@@ -1,5 +1,6 @@
 from glob import glob
 import os
+
 from setuptools import find_packages, setup
 
 package_name = 'crane_x7_aruco_pick'
@@ -31,6 +32,7 @@ setup(
     entry_points={
         'console_scripts': [
             'marker_tf = crane_x7_aruco_pick.marker_tf:main',
+            'follow_marker = crane_x7_aruco_pick.follow_marker:main',
         ],
     },
 )
