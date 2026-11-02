@@ -24,6 +24,9 @@ import rclpy
 from rclpy.node import Node
 from scipy.spatial.transform import Rotation
 
+# 奥行き方向の傾きがこれを超えるとIKに解が無い（docs/findings.md の実測）
+AWAY_TILT_LIMIT_DEG = 5.0
+
 
 class FollowMarker(Node):
     """
@@ -170,15 +173,25 @@ class FollowMarker(Node):
                     position[0], position[1], position[2], rotation.as_quat()):
                 self._last_goal = (position, rotation)
             else:
-                # 失敗したら動かない。次の周期でまた試す。
-                # 原因はほぼこれなので角度を出して判断できるようにする
-                self._logger.warn(
-                    'そのままでは動かせないので待機する。'
-                    f'マーカが奥か手前へ{self._away_tilt_deg(pose):.1f}deg'
-                    '倒れている（限界は約5deg。左右に倒す向きなら60degでも'
-                    '追従できる）', throttle_duration_sec=5.0)
+                # 失敗したら動かない。次の周期でまた試す
+                self._warn_plan_failed(pose)
         finally:
             self._busy = False
+
+    def _warn_plan_failed(self, pose):
+        """計画できなかったとき、分かる範囲で原因を添えて警告する."""
+        away = self._away_tilt_deg(pose)
+        if away > AWAY_TILT_LIMIT_DEG:
+            cause = (f'マーカが奥か手前へ{away:.1f}deg倒れている'
+                     f'（限界は約{AWAY_TILT_LIMIT_DEG:.0f}deg。'
+                     '左右に倒す向きなら60degでも追従できる）')
+        else:
+            # 傾きのせいにすると誤誘導になる。別の原因を見に行かせる
+            cause = (f'マーカの傾きは奥行き方向に{away:.1f}degで限界内なので'
+                     '別の原因。move_group のログを確認すること'
+                     '（開始姿勢が可動範囲外だと計画せずに中断する）')
+        self._logger.warn(f'そのままでは動かせないので待機する。{cause}',
+                          throttle_duration_sec=5.0)
 
     def _is_unchanged(self, position, rotation, reference):
         """referenceの目標と比べて位置・姿勢とも閾値未満の変化かを返す."""

@@ -50,6 +50,15 @@ def generate_launch_description():
         ),
     )
 
+    declare_marker_dict = DeclareLaunchArgument(
+        'marker_dict',
+        default_value='4X4_50',
+        description=(
+            'マーカの辞書。aruco_opencv と四隅配信ノードの両方に渡すので、'
+            'ここを変えれば検出条件がずれない。'
+        ),
+    )
+
     declare_marker_frame = DeclareLaunchArgument(
         'marker_frame',
         default_value='marker_0',
@@ -107,6 +116,20 @@ def generate_launch_description():
             'cam_base_topic': LaunchConfiguration('cam_base_topic'),
             'marker_size': ParameterValue(
                 LaunchConfiguration('marker_size'), value_type=float),
+            'marker_dict': LaunchConfiguration('marker_dict'),
+        }],
+    )
+
+    # 画像加工側へ渡す四隅の画素座標。姿勢推定を通さないので、
+    # 平面マーカの姿勢反転あいまいさの影響を受けない
+    corners_node = Node(
+        name='marker_corners',
+        package='crane_x7_aruco_pick',
+        executable='marker_corners',
+        output='screen',
+        parameters=[{
+            'image_topic': LaunchConfiguration('cam_base_topic'),
+            'marker_dict': LaunchConfiguration('marker_dict'),
         }],
     )
 
@@ -130,10 +153,12 @@ def generate_launch_description():
     return LaunchDescription([
         declare_marker_size,
         declare_cam_base_topic,
+        declare_marker_dict,
         declare_marker_frame,
         declare_hover_offset,
         declare_dry_run,
         declare_use_sim_time,
         aruco_node,
+        corners_node,
         follow_node,
     ])
