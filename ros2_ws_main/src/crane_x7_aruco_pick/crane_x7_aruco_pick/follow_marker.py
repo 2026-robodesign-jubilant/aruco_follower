@@ -31,11 +31,15 @@ class FollowMarker(Node):
 
     「正面」はマーカの法線方向（マーカ座標系のz軸）なので、
     床に置いたマーカなら真上、壁に貼ったマーカなら水平方向の手前になる。
-    手先はマーカの表面を向く。
+    手先はその法線に正対させる。
 
     連続的なビジュアルサーボではなく「停止 → 計画 → 実行」の繰り返し。
     マーカが move_threshold / rotate_threshold 以上動いたときだけ
     再計画するので、検出ノイズでアームが細かく震えることがない。
+
+    計画に失敗したときは何もせず、次の周期でまた試す。マーカが奥か手前へ
+    5degより大きく倒れているとIKに解が無いので（CRANE-X7は第6関節が
+    ±90degしかない）、その場で止まったままになる。詳細は docs/findings.md。
     """
 
     def __init__(self):
@@ -83,7 +87,8 @@ class FollowMarker(Node):
                 '=== DRY RUN ===  目標座標をログに出すだけで追従しません。'
                 '実際に動かすときは dry_run:=false を指定してください。')
 
-        period = self.get_parameter('control_period').value
+        self.control_period = self.get_parameter('control_period').value
+        period = self.control_period
         self.timer = self.create_timer(period, self.on_timer)
         self._logger.info(f'追従開始 (判定周期 {period:.1f}s)')
 
@@ -145,19 +150,12 @@ class FollowMarker(Node):
         if reason is not None:
             self._logger.warn(
                 f'目標を棄却 {self._format_goal(position, rotation)}: '
-                f'{reason}', throttle_duration_sec=2.0)
+                f'{reason}', throttle_duration_sec=5.0)
             return
 
-        if self._last_goal is not None:
-            last_position, last_rotation = self._last_goal
-            moved = np.linalg.norm(position - last_position)
-            rotated = math.degrees(
-                (last_rotation.inv() * rotation).magnitude())
-            if moved < self.move_threshold and rotated < self.rotate_threshold:
-                self._logger.debug(
-                    f'変化量 {moved * 1000:.0f}mm / {rotated:.1f}deg が'
-                    '閾値未満のため維持')
-                return
+        if self._is_unchanged(position, rotation, self._last_goal):
+            self._logger.debug('変化量が閾値未満のため維持')
+            return
 
         if self.dry_run:
             self._logger.info(
@@ -168,15 +166,31 @@ class FollowMarker(Node):
 
         self._busy = True
         try:
-            moved_ok = self.arm.move_to_pose_quat(
-                position[0], position[1], position[2], rotation.as_quat())
-            if moved_ok:
+            if self.arm.move_to_pose_quat(
+                    position[0], position[1], position[2], rotation.as_quat()):
                 self._last_goal = (position, rotation)
+            else:
+                # 失敗したら動かない。次の周期でまた試す。
+                # 原因はほぼこれなので角度を出して判断できるようにする
+                self._logger.warn(
+                    'そのままでは動かせないので待機する。'
+                    f'マーカが奥か手前へ{self._away_tilt_deg(pose):.1f}deg'
+                    '倒れている（限界は約5deg。左右に倒す向きなら60degでも'
+                    '追従できる）', throttle_duration_sec=5.0)
         finally:
             self._busy = False
 
+    def _is_unchanged(self, position, rotation, reference):
+        """referenceの目標と比べて位置・姿勢とも閾値未満の変化かを返す."""
+        if reference is None:
+            return False
+        ref_position, ref_rotation = reference
+        moved = np.linalg.norm(position - ref_position)
+        rotated = math.degrees((ref_rotation.inv() * rotation).magnitude())
+        return moved < self.move_threshold and rotated < self.rotate_threshold
+
     def _hover_goal(self, pose):
-        """マーカ表面から法線方向にhover_offset離れ、マーカを向く手先目標を返す."""
+        """マーカ表面から法線方向にhover_offset離れた手先目標を返す."""
         marker_rotation = Rotation.from_quat(pose.quat)
 
         # ArUcoのマーカ座標系はz軸が表面から手前（カメラ側）へ向く。
@@ -189,6 +203,17 @@ class FollowMarker(Node):
         rotation = marker_rotation * Rotation.from_euler(
             'XZ', [180.0, self.approach_yaw], degrees=True)
         return position, rotation
+
+    @staticmethod
+    def _away_tilt_deg(pose):
+        """
+        マーカが奥(+x)か手前(-x)へ倒れている角度を返す.
+
+        この成分だけが第6関節の可動範囲(±90deg)を食い潰す。
+        左右に倒れる成分は60degでも解がある（docs/findings.md）。
+        """
+        normal_x = Rotation.from_quat(pose.quat).apply([0.0, 0.0, 1.0])[0]
+        return abs(math.degrees(math.asin(np.clip(normal_x, -1.0, 1.0))))
 
     def _reject_reason(self, position):
         """目標が作業領域外ならその理由を、問題なければNoneを返す."""

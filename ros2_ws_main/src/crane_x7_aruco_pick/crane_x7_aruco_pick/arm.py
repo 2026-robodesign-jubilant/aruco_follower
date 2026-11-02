@@ -155,7 +155,9 @@ class ArmController:
         """計画して実行する。計画に失敗したらFalseを返す."""
         plan_result = component.plan(single_plan_parameters=params)
         if not plan_result:
-            self._logger.warn(f'{what}: 計画に失敗')
+            # 同じ目標で失敗し続けるとログが埋まるので間引く
+            self._logger.warn(f'{what}: 計画に失敗',
+                              throttle_duration_sec=5.0)
             return False
 
         self._logger.info(f'{what}: 実行')
