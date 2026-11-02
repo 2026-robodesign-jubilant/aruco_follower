@@ -63,6 +63,8 @@ ros2 launch crane_x7_examples demo.launch.py \
   rviz_config:=$(ros2 pkg prefix crane_x7_aruco_pick)/share/crane_x7_aruco_pick/config/pick.rviz
 ```
 
+- **`latency_timer` を 1 にしないと 200 Hz の制御ループが間に合わない。**
+  既定の 16 だと読み取りに 11〜14 ms かかり、関節値が壊れることがある
 - **`use_d435:=true` を忘れるとカメラノードが起動せず、マーカが一切検出されない。**
   この引数は TF の追加とカメラノードの起動を兼ねている
 - **`rviz_config` を省くと RViz が起動時に固まる。** 既定の設定に入っている
@@ -76,17 +78,73 @@ ros2 launch crane_x7_aruco_pick follow_marker.launch.py dry_run:=false
 
 `aruco_tracker`（姿勢と TF）、`marker_corners`（四隅の画素座標）、
 `follow_marker`（追従）の 3 ノードが起動する。
+**初回は `dry_run:=true`（既定）のまま目標座標だけ確認するのが安全。**
+
+#### 引数 — 何を検出するか
+
+| 引数 | 既定 | 意味 |
+|---|---|---|
+| `marker_size` | `0.1125` | 印刷したマーカの**黒い正方形の一辺** [m]。白余白は含めない。実物を定規で測った値を使う。四隅マーカ（30 mm）なら `0.030` |
+| `marker_dict` | `4X4_50` | マーカの辞書。`aruco_tracker` と `marker_corners` の両方に同じ値が渡るので、ここだけ変えれば検出条件がずれない |
+| `marker_frame` | `marker_0` | 追従対象のマーカの TF フレーム名。四隅マーカは ID 1〜4 なので `marker_1` などに変える |
+| `cam_base_topic` | `/camera/color/image_raw` | 画像トピック。`rs_launch.py` を単独起動したときは `/camera/camera/color/image_raw` |
+
+#### 引数 — どこから見るか
+
+理想は「マーカの法線上、`hover_offset` 離れた点から正対する」こと。
+そこに解が無いときは、**法線からのずれ角 θ と距離の差が小さい順に候補を試し、
+IK の解がある最初の 1 つに計画を投げる**。どの候補でもカメラはマーカを向くので、
+マーカは常に画像の中心に残る。
+
+| 引数 | 既定 | 意味 |
+|---|---|---|
+| `hover_offset` | `0.25` | マーカ表面から法線方向に離す距離 [m]。近すぎると四隅が画角から外れる |
+| `cost_mode` | `weighted` | 理想から譲る優先順。下表参照 |
+| `max_tilt_deg` | `40.0` | 法線から何 deg までずれてよいか。`0` にすると正対のみ試す |
+| `tilt_step_deg` | `5.0` | ずれ角の刻み [deg]。細かくすると候補が増えるが IK は 1 回 5 ms なので実害は小さい |
+| `distance_tolerance` | `0.0` | 距離を譲る幅 [m]。`0` なら距離は動かさない |
+| `distance_cost_per_m` | `100.0` | `weighted` の交換レート [deg/m]。`100` なら 1 cm 譲る ≒ 1 deg 譲る |
+
+`cost_mode` の 3 つ:
+
+| 値 | 並べ方 |
+|---|---|
+| `weighted` | `θ + distance_cost_per_m × 距離差` で比べる。重みで下 2 つの間を連続的に動く |
+| `angle_first` | θ を優先。同じ θ の中で距離差を使い切る |
+| `distance_first` | 距離差を優先。同じ距離の中で θ を使い切る |
+
+**`distance_tolerance` が `0`（既定）だと 3 つとも同じ挙動になる。**
+距離を譲らないので θ 順にしかならない。比較するときは必ず設定する。
+
+#### 引数 — 実行の制御
 
 | 引数 | 既定 | 意味 |
 |---|---|---|
 | `dry_run` | `true` | `true` のあいだは計画・実行をせず、目標座標をログに出すだけ |
-| `marker_size` | `0.1125` | 印刷したマーカの黒い正方形の一辺 [m]。実物を定規で測った値を使う |
-| `marker_dict` | `4X4_50` | マーカの辞書。検出する 2 ノードに同じ値が渡る |
-| `marker_frame` | `marker_0` | 追従対象のマーカの TF フレーム名 |
-| `hover_offset` | `0.25` | マーカ表面から法線方向に離す距離 [m] |
-| `cam_base_topic` | `/camera/color/image_raw` | 画像トピック |
+| `use_sim_time` | `false` | 模擬時刻を使うか |
 
-初回は `dry_run:=true`（既定）のまま目標座標だけ確認するのが安全。
+#### launch に出していないパラメータ
+
+ノードには他にも 16 個ある。必要なら `--ros-args -p` で直接渡す。
+
+```bash
+ros2 run crane_x7_aruco_pick follow_marker --ros-args -p rotate_threshold:=15.0
+```
+
+| パラメータ | 既定 | 意味 |
+|---|---|---|
+| `base_frame` | `base_link` | 目標を表す座標系 |
+| `max_age` | `1.0` | これより古い TF は使わない [s]。マーカを見失ったら動かないようにする |
+| `control_period` | `1.0` | 追従判定の周期 [s] |
+| `move_threshold` / `rotate_threshold` | `0.02` / `10.0` | 目標がこれ以上変わったときだけ再計画する [m] / [deg] |
+| `approach_yaw` | `-90.0` | 手先を光軸まわりに回す量 [deg] |
+| `distance_step` | `0.02` | 距離を譲るときの刻み [m] |
+| `ik_timeout` | `0.005` | IK 1 回あたりの制限時間 [s]。境界付近の結果を安定させたいときは上げる |
+| `min_radius` / `max_radius` | `0.15` / `0.45` | 作業領域の半径 [m]。範囲外の候補は棄却する |
+| `min_z` / `max_z` | `0.10` / `0.45` | 作業領域の高さ [m]。`min_z` は机に突っ込まないための下限 |
+| `watch_pose` | 既定の待機姿勢 | 追従開始前の関節角 [deg]。壁のマーカを見るときは差し替える |
+| `planning_time` | `2.0` | 計画の制限時間 [s] |
+| `velocity_scale` / `acceleration_scale` | `0.2` / `0.2` | 速度・加速度の倍率 |
 
 ### 四隅の画素座標を確認する
 
@@ -107,23 +165,48 @@ ros2 launch crane_x7_aruco_pick sim_follow.launch.py
 `use_mock_components` でアームを動かし、マーカの代わりに固定 TF を流す。
 カメラは無いので `marker_corners` は起動しない。
 
+視点の決め方の引数（`cost_mode` `max_tilt_deg` `tilt_step_deg`
+`distance_tolerance` `distance_cost_per_m`）は実機用と同じものが使える。
+加えて次が指定できる。
+
 | 引数 | 既定 | 意味 |
 |---|---|---|
-| `dry_run` | `false` | 模擬なのでそのまま動かす |
 | `marker_x` / `marker_y` / `marker_z` | `0.30` / `0.05` / `0.05` | 偽マーカの位置 [m] |
 | `marker_roll_deg` / `marker_pitch_deg` / `marker_yaw_deg` | `0.0` | 偽マーカの姿勢 [deg] |
+| `marker_frame` | `marker_0` | 偽マーカのフレーム名 |
+| `dry_run` | `false` | 模擬なのでそのまま動かす |
+| `hover_offset` | `0.25` | マーカから離す距離 [m] |
+| `move_threshold` / `rotate_threshold` | `0.02` / `10.0` | 再計画の閾値 [m] / [deg] |
+| `planning_time` / `velocity_scale` | `2.0` / `0.2` | 計画の制限時間 [s] と速度倍率 |
+| `ik_timeout` | `0.005` | IK 1 回あたりの制限時間 [s] |
 | `use_rviz` | `true` | RViz を出すか。負荷を抑えたいときは `false` |
 | `node_delay` | `10.0` | move_group の起動を待つ秒数 |
 
-傾きを変えて可解・不可解を試す例:
+傾きを変えて試す例:
 
 ```bash
-# 左右に倒す → 解がある
+# 左右に倒す → 正対できる
 ros2 launch crane_x7_aruco_pick sim_follow.launch.py marker_roll_deg:=20 marker_yaw_deg:=0
 
-# 奥に倒す → 解が無く待機する
+# 奥に倒す → 正対できないので 10deg ほど譲って追従する
 ros2 launch crane_x7_aruco_pick sim_follow.launch.py marker_roll_deg:=10 marker_yaw_deg:=60
 ```
+
+3 つの `cost_mode` を比べる例（距離も譲ってよい設定にする）:
+
+```bash
+ros2 launch crane_x7_aruco_pick sim_follow.launch.py \
+  marker_roll_deg:=30 marker_yaw_deg:=60 \
+  distance_tolerance:=0.06 cost_mode:=angle_first use_rviz:=false
+```
+
+この条件での実測。`角度優先`は角度を取り距離を捨て、`距離優先`はその逆になる。
+
+| `cost_mode` | 選んだ視点 |
+|---|---|
+| `angle_first` | θ=10°、距離 0.190 m |
+| `distance_first` | θ=25°、距離 0.250 m |
+| `weighted` | θ=15°、距離 0.190 m |
 
 **終了後に偽 TF のプロセスが残っていないか必ず確認する。**
 

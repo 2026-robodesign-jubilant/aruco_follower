@@ -93,6 +93,24 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'rotate_threshold', default_value='10.0',
             description='再計画する姿勢変化の閾値 [deg]。'),
+        DeclareLaunchArgument(
+            'cost_mode', default_value='weighted',
+            description=(
+                '理想から譲る優先順。'
+                'weighted / angle_first / distance_first。'
+            )),
+        DeclareLaunchArgument(
+            'max_tilt_deg', default_value='40.0',
+            description='法線から何degまでずれることを許すか。'),
+        DeclareLaunchArgument(
+            'tilt_step_deg', default_value='5.0',
+            description='ずれ角の刻み [deg]。'),
+        DeclareLaunchArgument(
+            'distance_tolerance', default_value='0.0',
+            description='距離を譲る幅 [m]。0なら距離は動かさない。'),
+        DeclareLaunchArgument(
+            'distance_cost_per_m', default_value='100.0',
+            description='weightedの交換レート [deg/m]。'),
         # --- その他 ---
         DeclareLaunchArgument(
             'ik_timeout', default_value='0.005',
@@ -201,6 +219,12 @@ def generate_launch_description():
                 'acceleration_scale': _float_param('velocity_scale'),
                 'move_threshold': _float_param('move_threshold'),
                 'rotate_threshold': _float_param('rotate_threshold'),
+                'cost_mode': LaunchConfiguration('cost_mode'),
+                'max_tilt_deg': _float_param('max_tilt_deg'),
+                'tilt_step_deg': _float_param('tilt_step_deg'),
+                'distance_tolerance': _float_param('distance_tolerance'),
+                'distance_cost_per_m': _float_param('distance_cost_per_m'),
+                'ik_timeout': _float_param('ik_timeout'),
             },
             # kinematics.yaml の値を上書きする（切り分け用）
             {

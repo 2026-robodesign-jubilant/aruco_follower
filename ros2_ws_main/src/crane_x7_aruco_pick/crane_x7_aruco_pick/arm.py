@@ -45,8 +45,9 @@ class ArmController:
 
     def __init__(self, logger, moveit_node_name='arm_controller_moveit',
                  velocity_scale=0.2, acceleration_scale=0.2,
-                 planning_time=2.0):
+                 planning_time=2.0, ik_timeout=0.005):
         self._logger = logger
+        self._ik_timeout = ik_timeout
 
         self._robot = MoveItPy(node_name=moveit_node_name)
         self._arm = self._robot.get_planning_component(self.ARM_GROUP)
@@ -94,8 +95,22 @@ class ArmController:
             'xyz', [roll, pitch, yaw], degrees=True).as_quat()
         return self.move_to_pose_quat(x, y, z, quat)
 
-    def move_to_pose_quat(self, x, y, z, quat):
-        """位置[m]・クォータニオン(x, y, z, w)を指定してEND_EFFECTOR_LINKを合わせる."""
+    def ik_feasible(self, x, y, z, quat):
+        """
+        その手先位置姿勢に逆運動学の解があるかを返す.
+
+        計画は投げないので1回5ms程度。候補を絞ってから計画したいときに使う。
+        解があっても経路が取れるとは限らない点に注意。
+        """
+        robot_state = RobotState(self._robot_model)
+        robot_state.set_to_default_values()
+        return bool(robot_state.set_from_ik(
+            self.ARM_GROUP, self._pose_msg(x, y, z, quat),
+            self.END_EFFECTOR_LINK, self._ik_timeout))
+
+    @staticmethod
+    def _pose_msg(x, y, z, quat):
+        """位置[m]とクォータニオン(x, y, z, w)からPoseを作る."""
         pose = Pose()
         pose.position.x = float(x)
         pose.position.y = float(y)
@@ -104,10 +119,13 @@ class ArmController:
         pose.orientation.y = float(quat[1])
         pose.orientation.z = float(quat[2])
         pose.orientation.w = float(quat[3])
+        return pose
 
+    def move_to_pose_quat(self, x, y, z, quat):
+        """位置[m]・クォータニオン(x, y, z, w)を指定してEND_EFFECTOR_LINKを合わせる."""
         goal_pose = PoseStamped()
         goal_pose.header.frame_id = self.GOAL_FRAME
-        goal_pose.pose = pose
+        goal_pose.pose = self._pose_msg(x, y, z, quat)
 
         self._arm.set_start_state_to_current_state()
         self._arm.set_goal_state(

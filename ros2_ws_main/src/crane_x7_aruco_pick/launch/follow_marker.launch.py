@@ -71,6 +71,42 @@ def generate_launch_description():
         description='マーカ表面から法線方向に離す距離 [m]。小さすぎると画角から外れる。',
     )
 
+    declare_cost_mode = DeclareLaunchArgument(
+        'cost_mode',
+        default_value='weighted',
+        description=(
+            '理想から譲る優先順。weighted / angle_first / distance_first。'
+            'weightedはdistance_cost_per_mで他の2つの間を連続的に動く。'
+        ),
+    )
+
+    declare_max_tilt = DeclareLaunchArgument(
+        'max_tilt_deg',
+        default_value='40.0',
+        description='法線から何degまでずれることを許すか。0なら正対のみ。',
+    )
+
+    declare_tilt_step = DeclareLaunchArgument(
+        'tilt_step_deg',
+        default_value='5.0',
+        description=(
+            'ずれ角の刻み [deg]。rotate_threshold をこの2倍以上にしないと'
+            '境界でthetaが往復する。'
+        ),
+    )
+
+    declare_distance_tolerance = DeclareLaunchArgument(
+        'distance_tolerance',
+        default_value='0.0',
+        description='距離を譲る幅 [m]。0なら距離は動かさない。',
+    )
+
+    declare_distance_cost = DeclareLaunchArgument(
+        'distance_cost_per_m',
+        default_value='100.0',
+        description='weightedの交換レート [deg/m]。100なら1cm譲る≒1deg譲る。',
+    )
+
     declare_dry_run = DeclareLaunchArgument(
         'dry_run',
         default_value='true',
@@ -146,6 +182,17 @@ def generate_launch_description():
                     LaunchConfiguration('hover_offset'), value_type=float),
                 'dry_run': ParameterValue(
                     LaunchConfiguration('dry_run'), value_type=bool),
+                'cost_mode': LaunchConfiguration('cost_mode'),
+                'max_tilt_deg': ParameterValue(
+                    LaunchConfiguration('max_tilt_deg'), value_type=float),
+                'tilt_step_deg': ParameterValue(
+                    LaunchConfiguration('tilt_step_deg'), value_type=float),
+                'distance_tolerance': ParameterValue(
+                    LaunchConfiguration('distance_tolerance'),
+                    value_type=float),
+                'distance_cost_per_m': ParameterValue(
+                    LaunchConfiguration('distance_cost_per_m'),
+                    value_type=float),
             },
         ],
     )
@@ -156,6 +203,11 @@ def generate_launch_description():
         declare_marker_dict,
         declare_marker_frame,
         declare_hover_offset,
+        declare_cost_mode,
+        declare_max_tilt,
+        declare_tilt_step,
+        declare_distance_tolerance,
+        declare_distance_cost,
         declare_dry_run,
         declare_use_sim_time,
         aruco_node,
