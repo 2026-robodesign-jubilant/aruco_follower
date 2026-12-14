@@ -3,3 +3,4 @@ crane_x7_description/
 
 __pycache__/
 *.pyc
+manipulator_BehaviorTreeController/

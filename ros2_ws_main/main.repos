@@ -7,3 +7,8 @@ repositories:
     type: git
     url: https://github.com/rt-net/crane_x7_description.git
     version: 61865950f741f0d5a35e28eb0a7d2501cac86e7b
+  # manipulator_bt_py（arm_skill_server が使う SkillServer）を使う
+  manipulator_BehaviorTreeController:
+    type: git
+    url: https://github.com/2026-robodesign-jubilant/manipulator_BehaviorTreeController.git
+    version: 184e55f3b43c5ff20fd8927ffb01c7d1f74e4966

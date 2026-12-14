@@ -216,6 +216,48 @@ pgrep -af "static_transform_publisher|follow_marker|move_group"
 
 残っていると、実機のデバッグ中に偽の座標がもっともらしく見えてしまう。
 
+### BT から呼ぶ（アームのスキルサーバ）
+
+BT（[manipulator_BehaviorTreeController](https://github.com/2026-robodesign-jubilant/manipulator_BehaviorTreeController)
+の `bt_executor`）から使うときは、`follow_marker` の代わりに `arm_skill_server` を起動する。
+`follow_marker` は単体で試すための版としてそのまま残してある。動作の中身は両方で共有している。
+
+`arm_skill_server` は次のスキルを提供する（`manipulator_bt_py` の `SkillServer`）。木からは
+`<RunSkill action_name="スキル名"/>` で呼ぶ。goal は空なので、設定はノードのパラメータで渡す。
+
+| スキル名 | やること | 主なパラメータ |
+|---|---|---|
+| `follow_marker` | マーカの正面へ正対し、`settle_time` 秒動かずに済んだら成功。見失う（`lost_timeout`）・どの視点にも動けない（`no_candidate_timeout`）・時間切れ（`timeout`）で失敗 | `marker_frame`、`settle_time`（1.5）、`lost_timeout`（3.0）、`timeout`（30.0、0 で無制限） |
+| `watch_pose` | 待機姿勢（`watch_pose` の関節角）へ移動 | `watch_pose` |
+| `home_pose` | SRDF の名前つき姿勢 `home` へ移動 | ― |
+| `motion_tired`、`motion_look_around` | [config/motions.yaml](ros2_ws_main/src/crane_x7_aruco_pick/config/motions.yaml) の決まった動きを再生（動きを足すと `motion_<名前>` が増える） | `motion_intensity`（0〜1） |
+
+視点の選び方のパラメータ（`hover_offset`、`cost_mode` など）は `follow_marker` と同じ。
+
+**`follow_marker` と `arm_skill_server` は同時に起動しないこと**（どちらも MoveItPy を持ち、同じアームを動かす）。
+`arm_skill_server` の中でも、アームを動かすスキルは1つずつ実行する。BT に割り込まれたら
+（goal を取り消されたら）アームをその場で止める。
+
+```bash
+# 実機（別端末で demo.launch.py を use_d435:=true で起動済み）
+ros2 launch crane_x7_aruco_pick arm_skill_server.launch.py
+
+# 実機なし（模擬ハードウェア + 偽マーカ）
+ros2 launch crane_x7_aruco_pick sim_arm_skills.launch.py
+
+# スキルを1つだけ試す（Ctrl-C で取り消すとアームが止まる）
+ros2 action send_goal /follow_marker manipulator_bt_msgs/action/RunSkill "{}" --feedback
+```
+
+木と `bt_executor` を起動する launch は、チームのリポジトリ（robodesign2026_jubilant）に置く。
+
+正対の判断（どの視点へ動くか）は `viewpoint.py` の `ViewpointSelector` にあり、
+`follow_marker` と `arm_skill_server` で共有している。ROS にも MoveIt にも依存しないので、
+`test/test_viewpoint.py` で IK を偽物にして確かめられる。
+
+決まった動きは、計画して待機姿勢へ戻ってから、計画せずに1本の軌道で通る。
+障害物を避ける経路は作らないが、動く前に経路の干渉を調べ、ぶつかるなら再生せずに abort する。
+
 ## 動作確認（個別に起動して切り分ける）
 
 ```bash
