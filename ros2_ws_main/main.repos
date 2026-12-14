@@ -11,4 +11,4 @@ repositories:
   manipulator_BehaviorTreeController:
     type: git
     url: https://github.com/2026-robodesign-jubilant/manipulator_BehaviorTreeController.git
-    version: 184e55f3b43c5ff20fd8927ffb01c7d1f74e4966
+    version: 43e144ab6e7f59bd1454ed3669eef99c0c33087d
