@@ -16,7 +16,7 @@
 
 import math
 
-from crane_x7_aruco_pick.view_pose import candidates, look_at
+from crane_x7_aruco_pick.view_pose import candidates, look_at, view_to_end_effector
 
 import numpy as np
 
@@ -148,3 +148,19 @@ def test_look_at_roll_turns_about_the_optical_axis():
                        atol=1e-9)
     turned = (straight.inv() * rolled).magnitude()
     assert math.degrees(turned) == pytest.approx(37.0)
+
+
+def test_view_to_end_effector_puts_the_view_on_the_target():
+    """手先の目標に直したあと、手先にずれを足すと視点の目標に戻る."""
+    view_position = np.array([0.30, 0.05, 0.30])
+    view_rotation = Rotation.from_euler('xyz', [180.0, 10.0, 30.0], degrees=True)
+    # D435 の infra1 の光学座標系くらいのずれ
+    offset_position = np.array([0.0, 0.032, 0.0191])
+    offset_rotation = Rotation.from_euler('xyz', [-90.0, 0.0, -90.0], degrees=True)
+
+    end_position, end_rotation = view_to_end_effector(
+        view_position, view_rotation, offset_position, offset_rotation)
+
+    assert np.allclose(end_position + end_rotation.apply(offset_position), view_position)
+    assert np.allclose((end_rotation * offset_rotation).as_matrix(),
+                       view_rotation.as_matrix())

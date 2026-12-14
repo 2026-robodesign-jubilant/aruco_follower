@@ -163,7 +163,7 @@ ros2 launch crane_x7_aruco_pick sim_follow.launch.py
 ```
 
 `use_mock_components` でアームを動かし、マーカの代わりに固定 TF を流す。
-カメラは無いので `marker_corners` は起動しない。
+カメラは無いので `marker_corners` は起動しない。move_group（と RViz）も一緒に起動する。
 
 視点の決め方の引数（`cost_mode` `max_tilt_deg` `tilt_step_deg`
 `distance_tolerance` `distance_cost_per_m`）は実機用と同じものが使える。
@@ -179,7 +179,7 @@ ros2 launch crane_x7_aruco_pick sim_follow.launch.py
 | `move_threshold` / `rotate_threshold` | `0.02` / `10.0` | 再計画の閾値 [m] / [deg] |
 | `planning_time` / `velocity_scale` | `2.0` / `0.2` | 計画の制限時間 [s] と速度倍率 |
 | `ik_timeout` | `0.005` | IK 1 回あたりの制限時間 [s] |
-| `use_rviz` | `true` | RViz を出すか。負荷を抑えたいときは `false` |
+| `use_rviz` | `true` | RViz を出すか。負荷を抑えたいときは `false`（move_group は常に起動する） |
 | `node_delay` | `10.0` | move_group の起動を待つ秒数 |
 
 傾きを変えて試す例:
@@ -234,9 +234,31 @@ BT（[manipulator_BehaviorTreeController](https://github.com/2026-robodesign-jub
 
 視点の選び方のパラメータ（`hover_offset`、`cost_mode` など）は `follow_marker` と同じ。
 
-**`follow_marker` と `arm_skill_server` は同時に起動しないこと**（どちらも MoveItPy を持ち、同じアームを動かす）。
+**`follow_marker` と `arm_skill_server` は同時に起動しないこと**（どちらも同じアームを動かす）。
 `arm_skill_server` の中でも、アームを動かすスキルは1つずつ実行する。BT に割り込まれたら
 （goal を取り消されたら）アームをその場で止める。
+
+#### アームの動かし方（move_group）
+
+経路の計画・実行・IK の確認・衝突の確認は、すべて move_group（1 つ）に頼む（`arm.py` の `ArmController`）。
+周りの状況（障害物・手に持っている物）と MoveIt の設定を、チームの全スキル（stamp など）と共有するため。
+MoveItPy は使わない。move_group は、実機では `demo.launch.py`（チームでは `jubilant_bringup` の `robot.launch.py`）が、
+実機なしでは `sim_*.launch.py` が起動する。
+
+| やること | move_group の口 |
+|---|---|
+| 計画して実行（関節角・名前つき姿勢・ポーズ・グリッパ） | `/move_action`（MoveGroup アクション。C++ の `MoveGroupInterface::move()` と同じ経路） |
+| 決まった動き（計画しない軌道） | `/execute_trajectory` |
+| 名前つき姿勢（`home` など）の関節角 | `/robot_description_semantic`（SRDF） |
+| 視点の候補に IK の解があるか | `/compute_ik`（1 回 `ik_timeout`） |
+| 決まった動きの経路の干渉 | `/check_state_validity`（2° 刻みで 1 姿勢ずつ） |
+
+取り消すと、送っている goal を取り消し、`/trajectory_execution_event` に `stop` を送って実行中の軌道を止める
+（`MoveGroupInterface::stop()` と同じ）。`/execute_trajectory` は goal を取り消しても軌道を止めないため。
+計画の途中で取り消すと、アームは動かないが、計画が終わるまで（最大 `planning_time`）返らない。
+
+シミュレーションで測った時間の目安: 正対の 1 回の判断（IK の確認 2〜5 回）は 11〜48 ms、
+決まった動きの干渉の確認（31〜51 姿勢）は 59〜290 ms。
 
 ```bash
 # 実機（別端末で demo.launch.py を use_d435:=true で起動済み）
@@ -250,6 +272,39 @@ ros2 action send_goal /follow_marker manipulator_bt_msgs/action/RunSkill "{}" --
 ```
 
 木と `bt_executor` を起動する launch は、チームのリポジトリ（robodesign2026_jubilant）に置く。
+
+#### カード（四隅マーカ 4 個）の中心へ正対する
+
+1 枚のマーカではなく、[四隅マーカ](#四隅マーカ紙面補正用)のカードの **中心** を画像の中心に置く。
+四隅のどれか 1 つを追うと、カードの角が中心に来て、カードが画角からはみ出す。
+
+- `card_tf`（`use_card:=true` で起動）が `marker_1`〜`marker_4` の TF の位置に平面を当てはめ、
+  カードの中心の TF `card_center` を出す。個々のマーカの姿勢は使わない（小さいマーカは姿勢が飛ぶため）。
+  **4 個そろって新しいときだけ出す**ので、1 つでも見えなくなると `follow_marker` は「見失った」になる
+- `view_link` にカメラの光学座標系を渡すと、手先ではなくカメラの光軸をカードの中心へ向ける
+  （手先とカメラは数 cm ずれている）。光学座標系は URDF に無く、カメラのドライバが TF で出すので、
+  最初の `follow_marker` のときに手先からのずれを TF から読む
+- `view_link` を光学座標系にするときは `approach_yaw:=90.0` にする。光学座標系の x は手先の x と逆向きで、
+  手先で狙うときの -90 と同じ手首の向きになる（0 と -90 は、机の上のカードに対して IK の解が無かった）
+
+| 引数（arm_skill_server.launch.py） | カードのとき | 意味 |
+|---|---|---|
+| `use_card` | `true` | `card_tf` を起動する |
+| `card_reference_frame` | `camera_infra1_optical_frame` | マーカの TF の親（ArUco を見るカメラの光学座標系） |
+| `marker_frame` | `card_center` | `follow_marker` が正対する TF |
+| `marker_size` | `0.030` | 四隅マーカの黒い正方形の一辺 |
+| `view_link` | `camera_infra1_optical_frame` | 光軸を向けるカメラ。空なら手先（既定） |
+| `approach_yaw` | `90.0` | 光軸まわりの回し方 |
+| `cam_base_topic` | `/camera/infra1/image_rect_raw` | D435 の IR（カラーより画角が広い。IR プロジェクタは消しておく） |
+
+```bash
+# 実機なし（模擬ハードウェア + 偽のカード）
+ros2 launch crane_x7_aruco_pick sim_arm_skills.launch.py use_fake_card:=true \
+  marker_frame:=card_center view_link:=camera_infra1_optical_frame approach_yaw:=90.0 \
+  marker_roll_deg:=20 marker_yaw_deg:=30
+```
+
+D435 を IR で起動する設定は、チームのリポジトリの `jubilant_bringup`（`robot.launch.py`）にある。
 
 正対の判断（どの視点へ動くか）は `viewpoint.py` の `ViewpointSelector` にあり、
 `follow_marker` と `arm_skill_server` で共有している。ROS にも MoveIt にも依存しないので、

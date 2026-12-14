@@ -21,14 +21,11 @@ ArUcoマーカ検出と追従ノードをまとめて起動する.
     rviz_config:=<crane_x7_aruco_pickのshare>/config/pick.rviz
 """
 
-from ament_index_python.packages import get_package_share_directory
-from crane_x7_description.robot_description_loader import RobotDescriptionLoader
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from moveit_configs_utils import MoveItConfigsBuilder
 
 
 def generate_launch_description():
@@ -122,27 +119,6 @@ def generate_launch_description():
         description='gazeboを使うときだけ true。',
     )
 
-    # URDFにD435を含める。含めないとカメラが衝突モデルに入らない
-    description_loader = RobotDescriptionLoader()
-    description_loader.use_d435 = 'true'
-
-    moveit_config = (
-        MoveItConfigsBuilder('crane_x7')
-        .moveit_cpp(
-            file_path=get_package_share_directory('crane_x7_aruco_pick')
-            + '/config/moveit_py.yaml'
-        )
-        .to_moveit_configs()
-    )
-    moveit_config.robot_description = {
-        'robot_description': description_loader.load()
-    }
-
-    # 下記Issue対応のためここでパラメータを設定する
-    # https://github.com/moveit/moveit2/issues/2940#issuecomment-2401302214
-    config_dict = moveit_config.to_dict()
-    config_dict.update({'use_sim_time': LaunchConfiguration('use_sim_time')})
-
     aruco_node = Node(
         name='aruco_tracker',
         package='aruco_opencv',
@@ -175,7 +151,7 @@ def generate_launch_description():
         executable='follow_marker',
         output='screen',
         parameters=[
-            config_dict,
+            {'use_sim_time': LaunchConfiguration('use_sim_time')},
             {
                 'marker_frame': LaunchConfiguration('marker_frame'),
                 'hover_offset': ParameterValue(

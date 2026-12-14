@@ -77,6 +77,18 @@ def look_at(position, target, reference_x, roll_deg=0.0):
     return rotation
 
 
+def view_to_end_effector(position, rotation, offset_position, offset_rotation):
+    """
+    視点（カメラなど手先に固定された座標系）の目標を、手先の目標に直す.
+
+    offset_position と offset_rotation は手先から見た視点の位置と回転。
+    視点 = 手先 * offset なので、手先 = 視点 * offset^-1。
+    """
+    end_rotation = rotation * offset_rotation.inv()
+    end_position = np.asarray(position, dtype=float) - end_rotation.apply(offset_position)
+    return end_position, end_rotation
+
+
 def _thetas(normal, max_tilt_deg, tilt_step_deg):
     """法線から鉛直へ向かう弧の上で試すずれ角[deg]を返す."""
     tilt_deg = math.degrees(

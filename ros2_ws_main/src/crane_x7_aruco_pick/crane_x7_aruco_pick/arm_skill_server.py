@@ -26,10 +26,11 @@ follow_marker（タイマーで正対し続ける単体版）のスキル版。f
   home_pose       … SRDF の名前つき姿勢 home へ移動
   motion_<名前>   … config/motions.yaml の決まった動き（motion_tired、motion_look_around）
 
-MoveItPy を1つにまとめるため、全スキルを1つのノードで提供する。アームを動かすスキルは
-1つずつ実行する（BT も arm を1つずつにするが、BT の外から直接呼ばれたときのため）。
+全スキルを1つのノードで提供する。アームを動かすスキルは1つずつ実行する
+（BT も arm を1つずつにするが、BT の外から直接呼ばれたときのため）。
+計画・実行・IK・衝突の確認は move_group に頼む（arm.py の ArmController）。
 
-follow_marker と同時に起動しないこと（どちらも MoveItPy を持ち、同じアームを動かす）。
+follow_marker と同時に起動しないこと（どちらも同じアームを動かす）。
 """
 
 import os
@@ -48,10 +49,11 @@ from manipulator_bt_py import SkillServer
 import rclpy
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from tf2_ros import TransformException
 
 
 class ArmSkillServer(Node):
-    """MoveItPy を1つ持ち、アームのスキルを SkillServer で提供するノード."""
+    """アームのスキルを SkillServer で提供するノード（アームは move_group 経由で動かす）."""
 
     def __init__(self):
         super().__init__('arm_skill_server')
@@ -87,11 +89,16 @@ class ArmSkillServer(Node):
             planning_time=self.get_parameter('planning_time').value,
             ik_timeout=self.get_parameter('ik_timeout').value,
         )
+        # 視点の座標系。空なら手先（ArmController.END_EFFECTOR_LINK）
+        self.view_link = self.get_parameter('view_link').value
+        self._view_offset_ready = not self.view_link
         self.arm.set_joint_constraints()
 
         # アームを動かすスキルは1つずつ。_active は実行中のスキルの名前
         self._lock = threading.Lock()
         self._active = None
+        # 1 回の判断で IK を確かめた回数（ログ用）
+        self._ik_calls = 0
 
         skills = {
             'follow_marker': self._follow_marker,
@@ -130,6 +137,10 @@ class ArmSkillServer(Node):
         self.declare_parameter('acceleration_scale', 0.2)
         self.declare_parameter('planning_time', 2.0)
         self.declare_parameter('ik_timeout', 0.005)
+        # 視点の目標を合わせる座標系。カメラの光学座標系（例: camera_infra1_optical_frame）に
+        # すると、マーカがちょうど画像の中心に来る。空なら手先（グリッパの根元。カメラとは
+        # 数 cm ずれる）。手先からのずれは、最初の follow_marker のときに TF から読む
+        self.declare_parameter('view_link', '')
         # 視点の選び方（意味は follow_marker のパラメータと同じ）
         for name, default in selector_defaults().items():
             self.declare_parameter(name, default)
@@ -186,6 +197,8 @@ class ArmSkillServer(Node):
         follow_marker.on_timer（タイマーで繰り返す判断）を、終わる条件つきのループにしたもの。
         判断の中身は follow_marker と同じ ViewpointSelector を使う。
         """
+        if not self._prepare_view_offset():
+            return FAILED
         # 前の呼び出しのあとに別のスキルでアームが動いているかもしれないので、
         # 前回の視点にいる前提を捨てる
         self.selector.reset()
@@ -213,7 +226,11 @@ class ArmSkillServer(Node):
                 continue
             last_seen = now
 
+            # 判断にかかる時間は、ほぼ move_group の /compute_ik の呼び出しの合計
+            self._ik_calls = 0
+            decide_start = time.monotonic()
             decision = self.selector.decide(pose, self._ik_feasible)
+            decide_ms = (time.monotonic() - decide_start) * 1000.0
             if decision.kind == HOLD:
                 stuck_since = None
                 hold_since = hold_since or now
@@ -235,6 +252,9 @@ class ArmSkillServer(Node):
             elif decision.kind == MOVE:
                 hold_since = None
                 chosen = decision.candidate
+                self._logger.info(
+                    f'視点を決めた theta={chosen.theta_deg:.0f}deg '
+                    f'（判断 {decide_ms:.0f}ms、IK {self._ik_calls}回）')
                 context.feedback(f'移動中 theta={chosen.theta_deg:.0f}deg')
                 outcome = self.arm.move_to_pose_quat(
                     chosen.position[0], chosen.position[1], chosen.position[2],
@@ -253,7 +273,35 @@ class ArmSkillServer(Node):
                     return PLAN_FAILED
             time.sleep(self.control_period)
 
+    def _prepare_view_offset(self):
+        """
+        手先から視点（view_link）へのずれを TF から読み、アームに設定する.
+
+        カメラの光学座標系は URDF に無く（D435 の use_nominal_extrinsics は false）、
+        カメラのドライバが TF で出すので、MoveIt のリンクとしては使えない。
+        カメラは手先に固定されているので、ずれは 1 回読めばよい。
+        """
+        if self._view_offset_ready:
+            return True
+        try:
+            tf = self.tracker.tf_buffer.lookup_transform(
+                ArmController.END_EFFECTOR_LINK, self.view_link, rclpy.time.Time(),
+                timeout=rclpy.duration.Duration(seconds=2.0))
+        except TransformException as ex:
+            self._logger.error(
+                f'{ArmController.END_EFFECTOR_LINK} から {self.view_link} への TF が無い'
+                f'（カメラのドライバは起動している？）: {ex}')
+            return False
+        t = tf.transform.translation
+        q = tf.transform.rotation
+        self.arm.set_view_offset((t.x, t.y, t.z), (q.x, q.y, q.z, q.w))
+        self._view_offset_ready = True
+        self._logger.info(
+            f'視点 {self.view_link}: 手先から [{t.x:+.4f}, {t.y:+.4f}, {t.z:+.4f}] m')
+        return True
+
     def _ik_feasible(self, position, quat):
+        self._ik_calls += 1
         return self.arm.ik_feasible(position[0], position[1], position[2], quat)
 
 

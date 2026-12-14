@@ -28,7 +28,7 @@ class FollowMarker(Node):
     マーカが動いたら、その正面のホバー位置へ計画・実行を繰り返す.
 
     単体で追従を確かめるためのノード。BTから使うときは arm_skill_server の
-    align_to_target を使う。どちらも MoveItPy を持つので同時に起動しないこと。
+    follow_marker スキルを使う。どちらも同じアームを動かすので同時に起動しないこと。
     どの視点へ動くかの判断は viewpoint.ViewpointSelector が行う。
 
     理想は「法線上、hover_offset離れた点から正対する」こと。そこに解が

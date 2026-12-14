@@ -26,15 +26,15 @@
 """
 
 from ament_index_python.packages import get_package_share_directory
-from crane_x7_description.robot_description_loader import RobotDescriptionLoader
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
-from launch.conditions import IfCondition
+from launch.actions import (
+    DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, SetEnvironmentVariable,
+    TimerAction)
+from launch.conditions import UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from moveit_configs_utils import MoveItConfigsBuilder
 
 # 偽マーカの姿勢は[deg]で受け取り、static_transform_publisherには[rad]で渡す
 _DEG_TO_RAD = ' * 0.017453292519943295'
@@ -48,6 +48,31 @@ def _deg_to_rad(arg_name):
 def _float_param(arg_name):
     """起動引数をdouble型のパラメータとして渡す."""
     return ParameterValue(LaunchConfiguration(arg_name), value_type=float)
+
+
+def _move_group(use_rviz):
+    """
+    move_group を模擬ハードウェア用に起動する（crane_x7_moveit_config の run_move_group.launch.py）.
+
+    run_move_group.launch.py は RViz も必ず起動するので、use_rviz が false のときは
+    DISPLAY を空にして、RViz だけ起動直後に終わらせる（エラーが 1 行出るが move_group は動く）。
+    """
+    include = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource([
+            get_package_share_directory('crane_x7_moveit_config'),
+            '/launch/run_move_group.launch.py',
+        ]),
+        launch_arguments={
+            'use_mock_components': 'true',
+            'use_d435': 'true',
+            'rviz_config': get_package_share_directory('crane_x7_aruco_pick')
+            + '/config/pick.rviz',
+        }.items(),
+    )
+    return GroupAction(scoped=True, actions=[
+        SetEnvironmentVariable('DISPLAY', '', condition=UnlessCondition(use_rviz)),
+        include,
+    ])
 
 
 def generate_launch_description():
@@ -115,23 +140,21 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'ik_timeout', default_value='0.005',
             description=(
-                'IKソルバの打ち切り時間 [s]。'
-                'crane_x7_moveit_config の kinematics.yaml の'
-                'kinematics_solver_timeout を上書きする（既定0.005は短い）。'
+                'IKの確認の打ち切り時間 [s]。'
+                'move_group の /compute_ik に1回ごとに渡す（既定0.005は短い）。'
             )),
         DeclareLaunchArgument(
             'use_rviz', default_value='true',
             description=(
-                'move_groupとRVizを起動するか。'
-                'falseだと追従ノードのみで軽く動く（MoveItPyは'
-                'move_groupを必要としない）。'
+                'RVizを起動するか。move_groupは常に起動する'
+                '（追従ノードが計画・実行・IK・衝突の確認を頼む）。'
             )),
         DeclareLaunchArgument(
             'node_delay', default_value='10.0',
             description=(
                 '追従ノードの起動を遅らせる時間 [s]。'
                 'controller_managerの準備前に起動すると'
-                'MoveItPyが現在姿勢を取れずに失敗する。'
+                '最初の動作が失敗する。'
             )),
     ]
 
@@ -165,42 +188,9 @@ def generate_launch_description():
         ],
     )
 
-    # --- MoveItの設定（follow_marker.launch.py と同じ組み立て）---
-    description_loader = RobotDescriptionLoader()
-    description_loader.use_d435 = 'true'
-    description_loader.use_mock_components = 'true'
-
-    moveit_config = (
-        MoveItConfigsBuilder('crane_x7')
-        .moveit_cpp(
-            file_path=get_package_share_directory('crane_x7_aruco_pick')
-            + '/config/moveit_py.yaml'
-        )
-        .to_moveit_configs()
-    )
-    moveit_config.robot_description = {
-        'robot_description': description_loader.load()
-    }
-    config_dict = moveit_config.to_dict()
-
-    # --- move_group と RViz ---
-    # 追従ノード自体はMoveItPyがプランナを内包するのでmove_groupを必要としない。
-    # ただしRVizのMotionPlanningパネルはmove_groupがpublishする
-    # プランニングシーンとSRDFを使うため、これが無いと
-    # 「No Planning Scene Loaded」になる。
-    move_group_and_rviz = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource([
-            get_package_share_directory('crane_x7_moveit_config'),
-            '/launch/run_move_group.launch.py',
-        ]),
-        condition=IfCondition(LaunchConfiguration('use_rviz')),
-        launch_arguments={
-            'use_mock_components': 'true',
-            'use_d435': 'true',
-            'rviz_config': get_package_share_directory('crane_x7_aruco_pick')
-            + '/config/pick.rviz',
-        }.items(),
-    )
+    # --- move_group（と RViz）---
+    # 追従ノードは計画・実行・IK・衝突の確認を move_group に頼む
+    move_group = _move_group(LaunchConfiguration('use_rviz'))
 
     follow_node = Node(
         name='follow_marker',
@@ -208,7 +198,6 @@ def generate_launch_description():
         executable='follow_marker',
         output='screen',
         parameters=[
-            config_dict,
             {
                 'marker_frame': LaunchConfiguration('marker_frame'),
                 'dry_run': ParameterValue(
@@ -237,7 +226,7 @@ def generate_launch_description():
     return LaunchDescription(args + [
         mock_control,
         fake_marker,
-        move_group_and_rviz,
+        move_group,
         # controller_managerが立ち上がるまで追従ノードを待たせる
         TimerAction(
             period=LaunchConfiguration('node_delay'),
