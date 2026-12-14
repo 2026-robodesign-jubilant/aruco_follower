@@ -35,6 +35,7 @@ setup(
             'follow_marker = crane_x7_aruco_pick.follow_marker:main',
             'marker_corners = crane_x7_aruco_pick.marker_corners:main',
             'arm_skill_server = crane_x7_aruco_pick.arm_skill_server:main',
+            'card_tf = crane_x7_aruco_pick.card_tf:main',
         ],
     },
 )
